@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "gram-gen"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "reqwest 0.12.28",
