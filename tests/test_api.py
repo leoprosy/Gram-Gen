@@ -74,6 +74,19 @@ class Api(unittest.TestCase):
             suite = self.post("/api/seance", mode="jour", duree=15).json["exercices"]
             self.assertTrue(suite and not vus & {e["id"] for e in suite})
 
+    def test_seance_par_langue_et_points_faibles(self):
+        self.assertEqual(self.c.get("/api/accueil").json["dus"], {"en": 8, "es": 8})   # 2 nouveaux par langue
+        s = self.post("/api/seance", mode="jour", duree=15, langue="es").json["exercices"]
+        self.assertEqual({e["langue"] for e in s}, {"es"})
+        self.assertEqual(self.post("/api/seance", mode="faibles", langue="es").json["exercices"], [])
+        for e in s:
+            self.post("/api/repondre", exercice=e["id"], mode="jour", reponse=["zzz"], decision="faux")
+        self.post("/api/seance/fin")
+        self.assertEqual(self.c.get("/api/accueil").json["nb_faibles"], {"en": 0, "es": 2})
+        f = self.post("/api/seance", mode="faibles", langue="es", duree=15).json["exercices"]
+        self.assertTrue(f and {e["langue"] for e in f} == {"es"})
+        self.assertEqual(self.post("/api/seance", mode="faibles", langue="en").json["exercices"], [])
+
     def test_cible_navance_pas_les_intervalles(self):
         e = self.post("/api/seance", mode="cible", concept="es.por-para").json["exercices"][0]
         self.post("/api/repondre", exercice=e["id"], mode="cible", reponse=["zzz"], decision="faux")

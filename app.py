@@ -179,8 +179,10 @@ def maj_retrait(id_):
         con().execute("UPDATE exercice SET statut='retire' WHERE id=? AND statut='actif'", (id_,))
 
 
-def concepts_du_jour(concepts):
-    """Échus (les plus en retard d'abord), puis nouveaux dans la limite quotidienne."""
+def concepts_du_jour(concepts, langue=None):
+    """Échus (les plus en retard d'abord), puis nouveaux dans la limite quotidienne (par langue si `langue`)."""
+    if langue:
+        concepts = {k: c for k, c in concepts.items() if c["langue"] == langue}
     jour = aujourd_hui().isoformat()
     dus = sorted((c for c in concepts.values() if c["echeance"] and c["echeance"] <= jour and c["actifs"]),
                  key=lambda c: c["echeance"])
@@ -191,8 +193,13 @@ def concepts_du_jour(concepts):
     return dus + moteur.entrelacer(neufs)[:max(0, places)]
 
 
-def composer(concepts, minutes) -> list:
-    du_jour = [c["code"] for c in concepts_du_jour(concepts)]
+def faibles(concepts, langue=None):
+    """Concepts commencés non acquis, du moins maîtrisé au plus maîtrisé."""
+    return sorted((c for c in concepts.values() if c["vu"] and not c["acquis"] and c["actifs"]
+                   and langue in (None, c["langue"])), key=lambda c: c["maitrise"])
+
+
+def composer(concepts, minutes, du_jour) -> list:
     retenus, par = moteur.repartir(len(du_jour), round(minutes * 60 / moteur.SECONDES_PAR_EXERCICE))
     codes = moteur.voisins_cote_a_cote(du_jour[:retenus], graphe_voisins(concepts))
     pris, series = set(), []
@@ -210,8 +217,12 @@ def seance():
     mode, code = d.get("mode"), d.get("concept")
     cloturer()
     concepts = concepts_complets()
+    langue = d.get("langue") if d.get("langue") in ("en", "es") else None
+    minutes = d["duree"] if d.get("duree") in VALEURS["duree"] else reglages()["duree"]
     if mode == "jour":
-        ids = composer(concepts, d["duree"] if d.get("duree") in VALEURS["duree"] else reglages()["duree"])
+        ids = composer(concepts, minutes, [c["code"] for c in concepts_du_jour(concepts, langue)])
+    elif mode == "faibles":   # hors planning : les tentatives sont enregistrées en mode « cible »
+        ids = composer(concepts, minutes, [c["code"] for c in faibles(concepts, langue)[:4]])
     elif code not in concepts:
         raise Invalide("Choisir un concept.")
     elif mode == "cible":
@@ -339,17 +350,15 @@ def j_avais_raison(id_):
 def accueil():
     cloturer()
     concepts = concepts_complets()
-    dus = {"en": 0, "es": 0}
-    for c in concepts_du_jour(concepts):
-        dus[c["langue"]] += min(4, c["actifs"])
+    dus = {l: sum(min(4, c["actifs"]) for c in concepts_du_jour(concepts, l)) for l in ("en", "es")}
     commences = [c for c in concepts.values() if c["vu"]]
     bas = [c for c in commences if c["non_vus"] < moteur.SEUIL_RESERVOIR]
     jours = {r["j"] for r in rows("SELECT DISTINCT substr(date,1,10) j FROM tentative")}
     champs = ("code", "langue", "titre", "maitrise", "non_vus")
     return jsonify(
         dus=dus, serie=moteur.serie(jours, aujourd_hui()), duree=reglages()["duree"],
-        faibles=[{k: c[k] for k in champs} for c in sorted(commences, key=lambda c: c["maitrise"])
-                 if not c["acquis"]][:3],
+        faibles=[{k: c[k] for k in champs} for c in faibles(concepts)][:3],
+        nb_faibles={l: min(4, len(faibles(concepts, l))) for l in ("en", "es")},
         reservoirs=[{k: c[k] for k in champs} for c in sorted(bas, key=lambda c: c["non_vus"])[:3]],
         a_valider=con().execute("SELECT COUNT(*) FROM exercice WHERE statut='a_valider'").fetchone()[0])
 

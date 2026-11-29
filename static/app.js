@@ -12,24 +12,29 @@ globales.push((e) => {
   return false;
 });
 let focusRecherche = false;
+let langueJour = null;   // langue choisie sur l'accueil ; une séance ne mélange jamais les deux
 
 // ── Accueil ──────────────────────────────────────────────────
 routes[''] = async () => {
   const d = await api('GET', 'accueil');
   let minutes = d.duree;
-  const total = d.dus.en + d.dus.es;
+  if (!langueJour) langueJour = d.dus.es || !d.dus.en ? 'es' : 'en';
+  let total = d.dus[langueJour];
   const cible = () => choisirConcept('Entraînement ciblé', 'Un seul point, hors planning.', (c) => demarrer('cible', { concept: c }));
   const rafale = () => choisirConcept('Rafale contraste', 'Le concept et ses voisins, mélangés. 3 minutes.', (c) => demarrer('rafale', { concept: c }));
   const generation = async (code) => generer((await api('GET', 'concepts')).find((c) => c.code === code), router);
-  const commencer = () => demarrer('jour', { duree: minutes });
+  const commencer = () => demarrer('jour', { duree: minutes, langue: langueJour });
+  const revoir = () => demarrer('faibles', { duree: minutes, langue: langueJour });
+  const choixLangue = () => seg('langue', [['es', `Espagnol · ${d.dus.es}`], ['en', `Anglais · ${d.dus.en}`]], langueJour, 'Langue à travailler');
   const v = {
     acts: {
       ...actsMaj, commencer, cible, rafale, ajouter: () => panneau({ apres: router }), minutes: (x) => { minutes = +x; dessiner(); },
+      langue: (x) => { langueJour = x; total = d.dus[x]; dessiner(); }, revoir,
       faible: (el) => demarrer('cible', { concept: el.dataset.code }), generer: (el) => generation(el.dataset.code), file: () => aller('#/validation'),
     },
     touche(e) {
       if (e.ctrlKey || e.altKey || e.metaKey) return false;
-      if (e.key === 'Enter' && total && !surBouton(e)) { commencer(); return true; }
+      if (e.key === 'Enter' && !surBouton(e) && (total || d.nb_faibles[langueJour])) { (total ? commencer : revoir)(); return true; }
       if (e.key === '1') { cible(); return true; }
       if (e.key === '2' && total) { rafale(); return true; }
     },
@@ -41,8 +46,9 @@ routes[''] = async () => {
     <div class="up"><h1>Aujourd'hui</h1><p class="cap">${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
     <div class="deux"><div class="col g16">
       ${total ? html`<section class="carte lg col g24 up" style="--i:1" aria-labelledby="t-seance">
+        ${choixLangue()}
         <div class="col g8"><h2 class="hero" id="t-seance">${pl(total, 'exercice')} à réviser</h2>
-          <div class="row wrap g8" style="font-size:14px">${['en', 'es'].map((l) => html`<span class="row g6">${pill(l)}${d.dus[l]}</span><span style="color:var(--text-3)">·</span>`)}<span style="color:var(--text-2)">environ ${Math.min(minutes, Math.ceil(total * 40 / 60))} min</span></div></div>
+          <div class="row wrap g8" style="font-size:14px"><span class="row g6">${pill(langueJour)}${total}</span><span style="color:var(--text-3)">·</span><span style="color:var(--text-2)">environ ${Math.min(minutes, Math.ceil(total * 40 / 60))} min</span></div></div>
         ${seg('minutes', [[10, '10 min'], [15, '15 min'], [25, '25 min']], minutes, 'Durée de la séance')}
         <button type="button" class="btn p xl" data-act="commencer">Commencer la séance${kbd('Entrée')}</button>
         <p class="cap">Série : ${pl(d.serie, 'jour')}</p></section>
@@ -51,8 +57,12 @@ routes[''] = async () => {
           ${mode(3, 'rafale', 'eclair', '2', 'Rafale contraste', 'Deux notions voisines, mélangées vite.')}
           ${mode(4, '', 'page', 'V2', 'Examen blanc', 'Chronométré, sans indice, noté.', true)}</div>`
     : html`<section class="carte lg col g24 up" style="--i:1" aria-labelledby="t-seance">
+        ${choixLangue()}
         <span class="icone" style="width:48px;height:48px">${ico('juste', 24)}</span>
-        <div class="col g8"><h2 class="hero" id="t-seance">Tout est à jour</h2><p style="color:var(--text-2)">Aucun exercice à réviser aujourd'hui.</p></div>
+        <div class="col g8"><h2 class="hero" id="t-seance">Tout est à jour</h2><p style="color:var(--text-2)">Aucun exercice à réviser aujourd'hui en ${langueJour === 'es' ? 'espagnol' : 'anglais'}.</p></div>
+        ${d.nb_faibles[langueJour] ? html`${seg('minutes', [[10, '10 min'], [15, '15 min'], [25, '25 min']], minutes, 'Durée de la séance')}
+        <button type="button" class="btn p xl" data-act="revoir">Revoir mes points faibles${kbd('Entrée')}</button>
+        <p class="cap">${pl(d.nb_faibles[langueJour], 'concept')} les moins maîtrisés, hors planning.</p>` : ''}
         <p class="cap">Série : ${pl(d.serie, 'jour')}</p></section>
         <div class="modes" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px">
           ${mode(2, 'cible', 'cible', '1', 'Entraînement ciblé', 'Un seul point de grammaire, en continu.')}
@@ -250,7 +260,7 @@ routes.reglages = async () => {
     <section class="carte col g16 up" style="--i:1"><h2 class="section">Révision</h2>
       ${ligne('Accent espagnol oublié', 'En conjugaison, il compte toujours faux.', seg('accents', [['faux', 'Faux'], ['demi', 'Demi-faute']], r.accents, 'Accent oublié'))}
       ${ligne('Durée de séance', 'Environ 40 secondes par exercice.', seg('duree', [[10, '10 min'], [15, '15 min'], [25, '25 min']], r.duree, 'Durée de séance'))}
-      ${ligne('Nouveaux concepts par jour', 'Ajoutés après les concepts à revoir.', seg('nouveaux', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), r.nouveaux, 'Nouveaux concepts par jour'))}</section>
+      ${ligne('Nouveaux concepts par jour', 'Par langue, ajoutés après les concepts à revoir.', seg('nouveaux', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), r.nouveaux, 'Nouveaux concepts par jour'))}</section>
     <section class="carte col g16 up" style="--i:2"><h2 class="section">Claude</h2>
       ${ligne("Clé d'API Anthropic", r.ia ? 'Active : les réponses libres non reconnues sont jugées par Claude, et « Générer » écrit les exercices lui-même.' : 'Facultative. Sans clé, tu tranches toi-même les réponses « à vérifier ».', html`<input type="password" class="champ" style="max-width:260px" data-change="cle" aria-label="Clé d'API Anthropic" placeholder="${r.cle_api ? '•••••••• (enregistrée)' : 'sk-ant-…'}" autocomplete="off">`)}</section>
     <section class="carte col g16 up" style="--i:2"><h2 class="section">Apparence</h2>${ligne('Thème', '', seg('theme', [['auto', 'Système'], ['clair', 'Clair'], ['sombre', 'Sombre']], r.theme, 'Thème'))}</section>

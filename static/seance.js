@@ -9,7 +9,8 @@ let S = null, horloge;
 export async function demarrer(mode, options = {}) {
   const { exercices } = await api('POST', 'seance', { mode, ...options });
   if (!exercices.length) return toast(mode === 'rafale' ? 'Aucun QCM ni choix contrasté actif pour ce concept.' : 'Aucun exercice actif à tirer.');
-  S = { mode, file: exercices, i: 0, resultats: [], rejoue: mode !== 'jour', occupe: false };
+  // « faibles » est hors planning : ses réponses comptent comme un entraînement ciblé.
+  S = { mode: mode === 'faibles' ? 'cible' : mode, file: exercices, i: 0, resultats: [], rejoue: mode !== 'jour', occupe: false };
   clearInterval(horloge);
   if (mode === 'rafale') {
     S.fin = Date.now() + RAFALE * 1000;
